@@ -91,8 +91,8 @@ ls -1 "$SWIFT_LIB_DIR" 2>/dev/null | grep -i compat || echo "(no *Compat* librar
 # 1) 生成加密常量（Secrets.generated.swift）——和 3105 同一套 SecureBox 分片格式
 mkdir -p "$ROOT/Generated"
 python3 "$ROOT/tools/gen_secrets.py"
-# apptrace / libapptracecore 用的服务器地址表（iOS <= 26.1 的 legacy 管线）
-python3 "$ROOT/tools/gen_links.py"
+# 注：apptrace / libapptracecore 两个第三方二进制已移除，
+#     tools/gen_links.py（只给它们生成服务器地址表）不再需要。
 
 # 1b) 就地解回明文逐条比对：host + api/k7m3q9x2/* 六条路径 + 四组 key/iv 必须全部还原成
 #     tools/secrets.json（或 CI 的 SECRETS_JSON）里的值。拼接错、layout/lens 错位、
@@ -113,7 +113,7 @@ xcrun --sdk iphoneos swiftc \
     -sdk "$SDK" \
     -O -wmo -parse-as-library \
     -emit-object -o "$SWIFT_OBJ" \
-    "$ROOT/WQSecrets.swift" "$ROOT/WQV2.swift" "$ROOT/WQPinnedSession.swift" "$ROOT/WQNet.swift" "$ROOT/SecureBox.swift" "$ROOT/WQLegacyTrace.swift" "$ROOT/IntegrityGuard.swift" "$ROOT/Generated/Secrets.generated.swift"
+    "$ROOT/WQSecrets.swift" "$ROOT/WQV2.swift" "$ROOT/WQPinnedSession.swift" "$ROOT/WQNet.swift" "$ROOT/WQOuter.swift" "$ROOT/SecureBox.swift" "$ROOT/WQLegacyTrace.swift" "$ROOT/IntegrityGuard.swift" "$ROOT/Generated/Secrets.generated.swift"
 
 xcrun --sdk iphoneos clang -fobjc-arc -fmodules -fmodules-cache-path="$OUT/ModuleCache" -arch arm64 \
     -include "$ROOT/WQCompat.h" \
@@ -129,18 +129,11 @@ cp Info.plist "$APP/Info.plist"
 cp icons/AppIcon*@*.png "$APP/"
 # 不带任何 .lproj：Localizable.strings 的 key 就是英文原文，缺表时
 # NSLocalizedString 直接返回 key，原生界面按英文显示（首页是 WebView，不受影响）。
-# legacy 采集二进制（仅 iOS <= 26.1.0 dlopen）+ apptrace 读的 links.txt
-mkdir -p "$APP/Frameworks"
-cp -R "$ROOT/Frameworks/apptrace.framework" "$APP/Frameworks/"
-cp -R "$ROOT/Frameworks/libapptracecore.framework" "$APP/Frameworks/"
-cp "$ROOT/Generated/links.txt" "$APP/links.txt"
+# 注：apptrace.framework / libapptracecore.framework 已移除，包里不再带 Frameworks/。
 plutil -convert binary1 "$APP/Info.plist"
 # 清单 + Ed25519 签名回填到 __DATA,__integrity（必须在 codesign 之前：
 # codesign 只改 load commands 与追加签名块，不动 __TEXT.__text / __DATA.__integrity）
 python3 "$ROOT/tools/integrity_sign.py" --binary "$APP/JSQ2" --app "$APP"
-# frameworks 必须各自签名，否则 dlopen 会被代码签名校验拒掉
-codesign -f -s - "$APP/Frameworks/apptrace.framework"
-codesign -f -s - "$APP/Frameworks/libapptracecore.framework"
 codesign -f -s - --entitlements entitlements.plist "$APP"
 
 validate_app() {

@@ -99,7 +99,10 @@ private func netPost(legacyPath: String, params: [String: Any], timeout: TimeInt
         netRecordError("\(legacyPath) v2 seal FAILED — \(error.localizedDescription)")
         return .failure("v2 seal failed: \(error.localizedDescription)")
     }
-    guard let body = try? JSONSerialization.data(withJSONObject: session.body) else {
+    // 外层「乱码」封装：服务端要求请求体是 { "d": base64(iv‖ct‖mac) }，
+    // 内层才是 v2 信封。没有配置 outerKey/outerMacKey 时按裸 v2 发（老服务端兼容）。
+    let outgoing: [String: Any] = WQOuter.seal(session.body) ?? session.body
+    guard let body = try? JSONSerialization.data(withJSONObject: outgoing) else {
         netRecordError("\(legacyPath) v2 body encode FAILED")
         return .failure("v2 body encode failed")
     }
@@ -132,11 +135,17 @@ private func netPost(legacyPath: String, params: [String: Any], timeout: TimeInt
         return .failure("transport \(transportError)")
     }
     guard status == 200, let data = data,
-          let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          (envelope["code"] as? Int ?? -1) == 0 else {
+          let rawEnvelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         let snippet = data.flatMap { String(data: $0.prefix(160), encoding: .utf8) } ?? "-"
         netRecordError("\(realPath) http=\(status) body=\(snippet)")
         return .failure("http=\(status) path=\(realPath)")
+    }
+    // 响应可能是 { "d": ... } 外层封装，先剥掉再按 v2 处理
+    let envelope = WQOuter.open(rawEnvelope) ?? rawEnvelope
+    guard (envelope["code"] as? Int ?? -1) == 0 else {
+        let snippet = String(describing: envelope).prefix(160)
+        netRecordError("\(realPath) http=\(status) envelope=\(snippet)")
+        return .failure("code!=0 path=\(realPath)")
     }
     guard let plain = session.open(envelope["data"]) else {
         netRecordError("\(realPath) v2 OPEN failed (mac/decrypt)")

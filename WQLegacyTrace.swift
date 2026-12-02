@@ -30,13 +30,10 @@ enum WQLegacyTraceGate {
     static let legacyCutoffVersion = "26.1.0"
 
     static var shouldRunLegacyBinaries: Bool {
-        #if targetEnvironment(simulator)
-        // 打包的是 arm64 真机 Mach-O，模拟器上永远走主程序。
+        // Frameworks/apptrace.framework 和 Frameworks/libapptracecore.framework 已从包里移除，
+        // 采集统一走主程序的 WQCollector。这里恒定 false：
+        // 即使 iOS <= 26.1 也不会去 dlopen 那两个 @rpath 镜像（找不到会刷错误日志）。
         return false
-        #else
-        let v = ProcessInfo.processInfo.operatingSystemVersion
-        return (v.majorVersion, v.minorVersion, v.patchVersion) <= (26, 1, 0)
-        #endif
     }
 }
 
